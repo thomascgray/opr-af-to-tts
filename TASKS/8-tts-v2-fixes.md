@@ -58,6 +58,11 @@ Fix the mod for TTS v2: paste panel (layout, explicit colours, validation, chat 
 - 2026-12-15: Paste panel placeholder (user): TTS has no placeholder colour attribute (bundled `ui/inputelements.md`); it draws the placeholder as a faded `textColor`, so it looked like pasted text. Replaced `placeholder` with a grey italic Text over the InputField in a wrapping Panel; `onTextInputChange` sets its `active`. Spec requirement 5 reworded. The 10px text inset is a guess at Unity's InputField padding: check the hint lines up with typed text.
 - 2026-12-15: Hand test: with no `placeholder` TTS drew its default "Enter text..." under the hint, and field text sits near the top, not centred. Set `placeholder=" "` and anchored the hint `UpperLeft` at `offsetXY="10 -4"`. Offsets estimated from the screenshot; no InputField text-alignment attribute is documented.
 
+- 2026-12-15: User settled the menu design. `CONTEXT_MENU_PROTOTYPE` removed and its branches made unconditional; the old four-item menu in `rebuildContext` deleted. Renamed `addPrototypeMenu` → `addContextMenu`, `addPrototypeMenuTree` → `addSubmenuContextMenu`, `addPrototypeMenuFlat` → `addFlatContextMenu`, `prototypeStatsLine` → `statsInNameLine`, `prototypeToggleUnitFlag` → `unitFlagToggler`. Backup `mod.round6-backup.lua.txt` deleted (it had been committed; it is in git history).
+
+- 2026-12-15: User: paste into the InputField works, so the "Ctrl+V not working?" hint line, Global `onChat` and `extractShareLink` are removed (spec requirements 12-14 and AC 5 withdrawn, requirement 4 reworded). Panel height 300 to 268 (hint 20 + spacing 12). Chat was the only retry after a failed fetch, so `handleResponse` now re-shows `main-panel` on both errors. Not asked for, but without it a bad link means reloading the save. The network error text still says "Please re-load and try again".
+- 2026-12-15: TTS v2 asks the player to allow a mod's HTTP requests. Added a hint line in the old chat hint's place naming opr.tomg.cool (user's wording, lightly edited); preferredHeight 34 so it wraps to two lines, panel 268 to 314. Neither `README-CLI.md` nor the bundled docs (`webrequest/manager.md`) mention the prompt, so its wording and whether a refusal shows up as `is_error` are unknown. Share links use the web app's own host (`src/utils.tsx` `window.location.href`), so players on the netlify.app address get a link on that domain.
+
 ## Hand test notes (TTS v2)
 - Not fixed, pre-existing: `adjustStat` doesn't clamp, so HP can go below 0 and SP above 6 (also true of hotkeys and panel). The menu makes repeat clicks easier.
 - Not fixed, edge case: Rendering toggles use `toggleUnitUiFlag`'s "any off → all on" rule but the ☐/☑ shows this model's flag. If one mate was hidden with the panel's per-model toggle, clicking ☑ on another model turns everything on and its label stays ☑.
@@ -67,7 +72,7 @@ Fix the mod for TTS v2: paste panel (layout, explicit colours, validation, chat 
 - Hand test 1 (2026-12-15): panel layout, colours and typed/pasted text all render correctly. Submit then errored (fixed above).
 - Watch whether `UI.setAttribute(... 'text', v)` on every keystroke moves the caret or drops characters. If it does, drop the write-back. Submit reads `oprAfToTtsLink`, not the field.
 - Empty the TTS editor's `Global.-1.xml` (in `%TEMP%\TabletopSimulator\Tabletop Simulator Lua\`) before Save & Play. As of 2026-12-15 it still holds the old panel XML, and the editor pushes it into the save's Global UI. Leave the file there with no content; the editor recreates it on Get Scripts.
-- After a failed fetch the panel stays hidden (unchanged behaviour). Chat import works for a retry.
+- After a failed fetch the panel now reappears (2026-12-15), since chat import, the old retry path, is gone.
 
 ## Blockers
 None
@@ -76,7 +81,7 @@ None
 - [x] 1. The paste panel's XML lives in `tts_lua_code/mod.lua` as a Global string constant `GLOBAL_UI_XML`. Global `onLoad` applies it with `UI.setXml(GLOBAL_UI_XML)`. The workshop save's own `XmlUI` field is emptied when the user republishes, so `mod.lua` is the only copy.
 - [x] 2. `main-panel` keeps its id, `allowDragging="true"`, `returnToOriginalPositionWhenReleased="false"`, and dark translucent background. Its children are laid out with a `VerticalLayout` (no absolute `position` on children), so the title, InputField and Submit render inside the panel in TTS v2.
 - [x] 3. The X close button is anchored with `rectAlignment="UpperRight"` and an `offsetXY` inside the panel, same pattern as the action panel's X (`mod.lua` ~839).
-- [x] 4. The title text reads `Paste in your OPR AF → TTS shareable link URL and hit submit`, followed by a second, smaller line: `Ctrl+V not working? Paste the link into chat instead.`
+- [x] 4. The title text reads `Paste in your OPR AF → TTS shareable link URL and hit submit`, followed by a second, smaller line: `If the game asks you to allow HTTP requests, please accept. That's how the mod fetches your army list from opr.tomg.cool.`
 - [x] 5. The InputField keeps `id="opr-af-to-tts-share-link"`, `onValueChanged="onTextInputChange"`, `lineType="SingleLine"`. The current placeholder text shows in grey (`#7f8c8d`, italic) as a Text laid over the field (`opr-af-to-tts-share-link-hint`, `raycastTarget="false"`), hidden by `onTextInputChange` while the field has text.
 - [x] 5a. The InputField sets every colour explicitly rather than relying on v2 defaults: `textColor="#FFFFFF"`, `colors="#1f2d3a|#2c3e50|#2c3e50|#1f2d3a"` (normal, highlight, pressed, disabled background), `caretColor="#FFFFFF"`, `selectionColor="rgba(52,152,219,0.6)"`, `fontSize="16"`. Typed and pasted text must be visible as white on dark slate.
 - [x] 5b. Every other text element in the panel sets its colour explicitly: title and hint `Text` use `color`, the Submit and X `Button`s use `textColor="#FFFFFF"` and a `colors` attribute. Submit uses `colors="#2c3e50|#34495e|#1f2d3a|#2c3e50"`; X keeps its red (`#e74c3c`).
@@ -86,9 +91,9 @@ None
 - [x] 9. `importFromLink` with input that does not contain `save-list?listId=` sends no request and broadcasts `That doesn't look like an OPR AF to TTS share link. It should contain save-list?listId=` in `ERROR_RED`. `main-panel` stays open.
 - [x] 10. On valid input, `importFromLink` trims surrounding whitespace, sets `oprAfToTtsLink` to the trimmed link, hides `main-panel`, broadcasts `Fetching your army list...`, then calls `WebRequest.get(link, handleResponse)`.
 - [x] 11. `ERROR_RED` is defined as a Global constant `{1, 0.3, 0.3}` near the other constants at the top of `mod.lua`. It is referenced today but never defined, so existing errors print in the default colour.
-- [x] 12. Global defines `onChat(message, sender)`. When `message` contains `save-list?listId=`, it extracts the first whitespace-delimited token matching `https?://%S*save%-list%?listId=%S+` and calls `importFromLink` with it.
-- [x] 13. Chat messages without `save-list?listId=` are ignored. `onChat` returns nothing, so the message still shows in chat.
-- [x] 14. A chat message containing `save-list?listId=` but no `http(s)://` URL token broadcasts the requirement 9 error.
+- [x] 12. Withdrawn 2026-12-15: Global defines `onChat(message, sender)`. When `message` contains `save-list?listId=`, it extracts the first whitespace-delimited token matching `https?://%S*save%-list%?listId=%S+` and calls `importFromLink` with it.
+- [x] 13. Withdrawn 2026-12-15: Chat messages without `save-list?listId=` are ignored. `onChat` returns nothing, so the message still shows in chat.
+- [x] 14. Withdrawn 2026-12-15: A chat message containing `save-list?listId=` but no `http(s)://` URL token broadcasts the requirement 9 error.
 - [x] 15. Model card buttons set `colors="#2c3e50|#34495e|#1f2d3a|#2c3e50"` (normal, highlight, pressed, disabled).
 - [x] 16. Model name text is `#FFFFFF`, bold. Loadout text is `#d0d7de`, italic. Font sizes still come from `calculateFontSize` with `GLOBAL_FONT_SCALING`.
 - [x] 17. Unit heading text reads `Unit: <unit name>` instead of `Ut: <unit name>`.
@@ -101,12 +106,12 @@ None
 - [x] 24. A model with no `uiTopLocal` in its memo (every model assigned before this change, and every new assignment) measures on its next UI build and resets `menuHeightOffset` to 0.
 - [x] 25. The old `uiBaseHeight` memo key is no longer read.
 - [x] Prototype: flood the right-click menu (live-value CTAs, submenu/label syntax probes, 30+ dummies)
-- [ ] Hand test the prototype in TTS v2 and decide the menu design
+- [x] Hand test the prototype in TTS v2 and decide the menu design
 - [x] Remove the menu style row from the card panel; keep the right-click switch
 - [x] Flat menu uses the same icons and ticks as the submenu menu
 - [x] Pickup assignment no longer switches the player to the measuring tool (hand test pending)
-- [ ] Remove `CONTEXT_MENU_PROTOTYPE` / `addPrototypeContextItems` before finishing
-- [ ] Delete `tts_lua_code/mod.round6-backup.lua.txt` once the menu design is settled
+- [x] Remove `CONTEXT_MENU_PROTOTYPE` / `addPrototypeContextItems` before finishing
+- [x] Delete `tts_lua_code/mod.round6-backup.lua.txt` once the menu design is settled
 
 ## Work log
 - 2026-12-15: `tts_lua_code/mod.lua`: `ERROR_RED`, `GLOBAL_UI_XML`, Global `onLoad`, `onTextInputChange` write-back, `importFromLink`, `onChat`, card colours, `Unit:` heading, `[sup]` stripping in `assignNameAndDescriptionToObjects`.
@@ -123,3 +128,6 @@ None
 - 2026-12-15: `mod.lua`: menu style switch (Global `menuStyleToAssign`, `BuildMenuStyleRow`, memo `menuStyle`; perModelCode `toggleArmyMenuStyle`, `setMenuStyle`, Rendering items). `CLAUDE/mod-context.md` memo docs. `lua:check` ok.
 - 2026-12-15: `mod.lua`: panel menu style row removed; `addPrototypeMenu`/`addPrototypeMenuFlat` table-form icons and ticks with plain fallback; `onObjectPickUp`/`onObjectDrop` deferred assignment. `CLAUDE/mod-context.md` updated. `lua:check` ok.
 - 2026-12-15: `mod.lua` `GLOBAL_UI_XML` grey placeholder overlay, `onTextInputChange` hides it. `SPECS/8-tts-v2-fixes.md` requirement 5 reworded. `lua:check` ok.
+- 2026-12-15: `mod.lua` prototype flag removed and functions renamed; `tts_lua_code/mod.round6-backup.lua.txt` deleted; `CLAUDE/mod-context.md` context menu section rewritten. `lua:check` ok.
+- 2026-12-15: `mod.lua`: hint line, `onChat`, `extractShareLink` removed; panel 268 tall; `handleResponse` re-shows the panel on error. Spec, `CLAUDE/mod-context.md` updated. `lua:check` ok.
+- 2026-12-15: `mod.lua` `GLOBAL_UI_XML` HTTP prompt hint, panel 314 tall. Spec requirement 4 updated. `lua:check` ok.

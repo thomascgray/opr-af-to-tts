@@ -37,12 +37,12 @@ local NOT_A_SHARE_LINK_ERROR = "That doesn't look like an OPR AF to TTS share li
 -- Every colour is explicit: TTS v2 changed the XML UI defaults and the old panel's input text rendered invisible.
 -- Children use layout groups, not absolute `position`, because v2 placed the old absolute offsets outside the panel.
 GLOBAL_UI_XML = [[
-<Panel id="main-panel" width="560" height="300" color="rgba(0,0,0,0.85)"
+<Panel id="main-panel" width="560" height="314" color="rgba(0,0,0,0.85)"
   allowDragging="true" returnToOriginalPositionWhenReleased="false">
   <VerticalLayout padding="30 30 45 30" spacing="12"
     childForceExpandHeight="false" childForceExpandWidth="true" childAlignment="MiddleCenter">
     <Text preferredHeight="44" alignment="MiddleCenter" fontSize="16" fontStyle="Bold" color="#FFFFFF">Paste in your OPR AF → TTS shareable link URL and hit submit</Text>
-    <Text preferredHeight="20" alignment="MiddleCenter" fontSize="12" fontStyle="Italic" color="#d0d7de">Ctrl+V not working? Paste the link into chat instead.</Text>
+    <Text preferredHeight="34" alignment="MiddleCenter" fontSize="12" fontStyle="Italic" color="#d0d7de">If the game asks you to allow HTTP requests, please accept. That's how the mod fetches your army list from opr.tomg.cool.</Text>
     <!-- The placeholder is a grey Text laid over the field, not the InputField's placeholder attribute:
          TTS draws that as a faded textColor, so it looked like pasted white text. onTextInputChange hides it. -->
     <Panel preferredHeight="40">
@@ -522,10 +522,10 @@ local perModelCode = [[
         rebuildStatusEffectThings();
         rebuildActionPanelXml();
         -- The radius submenu ticks the current radius. Only safe because no open-menu item calls this.
-        if CONTEXT_MENU_PROTOTYPE then rebuildContext() end
+        rebuildContext()
     end
 
-    -- PROTOTYPE: the Measuring submenu picks a radius directly.
+    -- The Measuring submenu picks a radius directly.
     function setMeasuringRadius(radius)
         local decodedMemo = JSON.decode(self.memo)
         measuringCircle.radius = radius
@@ -596,10 +596,8 @@ local perModelCode = [[
         self.clearButtons();
     end
 
-    -- Sets the tooltip name. HP and spell tokens are now shown by the floating
-    -- stat bars, so only static info lives here — the base name for every
-    -- system, plus the Tough rating for skirmish models that have one (it's a
-    -- unit rating, not a current-state value, so it belongs in the name).
+    -- Sets the tooltip name: the base name, the Tough rating for skirmish and quest
+    -- models that have one, then the live HP/SP line unless showStatsInName is off.
     function rebuildName()
         local decodedMemo = JSON.decode(self.memo)
         local nameToAssign = decodedMemo['nameToAssign']
@@ -609,10 +607,10 @@ local perModelCode = [[
             nameToAssign = nameToAssign .. "\r\nTough: " .. decodedMemo['originalToughValue']
         end
 
-        -- PROTOTYPE: the right-click menu's header shows the name, and it updates while the
+        -- The right-click menu's header shows the name, and it updates while the
         -- menu is open, so live HP/SP go here (unit-wide opt-out: showStatsInName).
-        if CONTEXT_MENU_PROTOTYPE and decodedMemo['showStatsInName'] ~= false then
-            local stats = prototypeStatsLine(decodedMemo)
+        if decodedMemo['showStatsInName'] ~= false then
+            local stats = statsInNameLine(decodedMemo)
             if stats ~= '' then nameToAssign = nameToAssign .. '\r\n' .. stats end
         end
 
@@ -625,7 +623,7 @@ local perModelCode = [[
         printToAll("'" .. decodedMemo['unitName'] .. "' Measuring Off")
         rebuildStatusEffectThings();
         rebuildActionPanelXml();
-        if CONTEXT_MENU_PROTOTYPE then rebuildContext() end
+        rebuildContext()
     end
 
     function measuringOffArmy()
@@ -655,36 +653,18 @@ local perModelCode = [[
 
     function rebuildContext()
         self.clearContextMenu()
-        local decodedMemo = JSON.decode(self.memo)
-        local gameSystem = decodedMemo['gameSystem']
-
-        if CONTEXT_MENU_PROTOTYPE then
-            addPrototypeMenu(decodedMemo)
-            return
-        end
-
-        self.addContextMenuItem("Toggle Menu", toggleActionPanel, false)
-        self.addContextMenuItem("Activated", toggleActivated, false)
-        if isTraditionalSystem(gameSystem) or isQuestSystem(gameSystem) then
-            self.addContextMenuItem("Shaken", toggleShaken, false)
-        end
-        if isSkirmishSystem(gameSystem) then
-            self.addContextMenuItem("Stunned", toggleStunned, false)
-        end
-        self.addContextMenuItem("Measuring", cycleMeasuringRadius, true)
+        addContextMenu(JSON.decode(self.memo))
     end
 
-    -- PROTOTYPE (2026-12, task 8): player feedback wants the floating card gone and the
-    -- CTAs back in the right-click menu. Findings so far are in TASKS/8-tts-v2-fixes.md.
-    -- A mock of the real menu, replacing the normal one. Remove the flag before shipping.
-    -- Re-adding items while the menu is open greys it out, so:
-    --   counters (HP/SP/measuring) keep the menu open, with fixed labels, and the live
-    --   numbers go in the name (rebuildName), which the menu header shows;
-    --   toggles close the menu, so their ☐/☑ label can be rebuilt straight away.
-    CONTEXT_MENU_PROTOTYPE = true
+    -- The right-click menu holds every model, unit and army action (2026-12, task 8: players
+    -- wanted them back from the floating card). Re-adding items while the menu is open greys
+    -- it out, so:
+    --   counters (HP/SP) keep the menu open, with fixed labels, and the live numbers go in
+    --   the name (rebuildName), which the menu header shows and updates live;
+    --   toggles and measuring close the menu, so their tick can be rebuilt straight away.
 
     -- Runs from rebuildName in every onLoad, so a nil value must not throw: `or 0`, as the stat bars do.
-    function prototypeStatsLine(decodedMemo)
+    function statsInNameLine(decodedMemo)
         local parts = {}
         if decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo) then
             table.insert(parts, '[e74c3c]HP ' .. (decodedMemo['currentToughValue'] or 0) .. '[-]')
@@ -696,7 +676,7 @@ local perModelCode = [[
     end
 
     -- toggleUnitUiFlag rebuilds each mate's floating UI (and with it the name) and menu.
-    function prototypeToggleUnitFlag(flagField)
+    function unitFlagToggler(flagField)
         return function() toggleUnitUiFlag(flagField) end
     end
 
@@ -715,27 +695,27 @@ local perModelCode = [[
         rebuildContext()
     end
 
-    -- Round 7: TTS v2's table form of addContextMenuItem (icons, children = submenu,
+    -- TTS v2's table form of addContextMenuItem (icons, children = submenu,
     -- checked = tick). Not on api.tabletopsimulator.com; see CLAUDE/tts-lua-api-learnings.md.
     -- Icons are Material Design Icons names; an unknown name just shows no icon.
     -- A client without the table form throws, so fall back to the flat menu with emoji and
     -- ☐/☑ in the labels instead of icons and ticks.
-    function addPrototypeMenu(decodedMemo)
+    function addContextMenu(decodedMemo)
         -- menuStyle is missing on models assigned before the switch existed: treat as submenus.
         local ok, err
         if decodedMemo['menuStyle'] == 'flat' then
-            ok, err = pcall(addPrototypeMenuFlat, decodedMemo, true)
+            ok, err = pcall(addFlatContextMenu, decodedMemo, true)
         else
-            ok, err = pcall(addPrototypeMenuTree, decodedMemo)
+            ok, err = pcall(addSubmenuContextMenu, decodedMemo)
         end
         if not ok then
             log('[OPR AF to TTS] context menu table form failed, using plain flat menu: ' .. tostring(err))
             self.clearContextMenu()
-            addPrototypeMenuFlat(decodedMemo, false)
+            addFlatContextMenu(decodedMemo, false)
         end
     end
 
-    function addPrototypeMenuTree(decodedMemo)
+    function addSubmenuContextMenu(decodedMemo)
         local gameSystem = decodedMemo['gameSystem']
         local hasTough = decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo)
         local hasCaster = decodedMemo['originalCasterValue'] ~= 0
@@ -785,15 +765,15 @@ local perModelCode = [[
         -- Unit-wide, same as the full panel's Floating UI Visibility row. A missing flag means shown.
         local rendering = {}
         if hasTough then
-            table.insert(rendering, action('Floating HP Bar', nil, prototypeToggleUnitFlag('showHpBar'), false, decodedMemo['showHpBar'] ~= false))
+            table.insert(rendering, action('Floating HP Bar', nil, unitFlagToggler('showHpBar'), false, decodedMemo['showHpBar'] ~= false))
         end
         if hasCaster then
-            table.insert(rendering, action('Floating SP Bar', nil, prototypeToggleUnitFlag('showSpBar'), false, decodedMemo['showSpBar'] ~= false))
+            table.insert(rendering, action('Floating SP Bar', nil, unitFlagToggler('showSpBar'), false, decodedMemo['showSpBar'] ~= false))
         end
-        table.insert(rendering, action('Floating Measuring Bar', nil, prototypeToggleUnitFlag('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false))
+        table.insert(rendering, action('Floating Measuring Bar', nil, unitFlagToggler('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false))
         if hasTough or hasCaster then
             local stats = (hasTough and hasCaster) and 'HP/SP' or (hasTough and 'HP' or 'SP')
-            table.insert(rendering, action(stats .. ' in Model Name', nil, prototypeToggleUnitFlag('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false))
+            table.insert(rendering, action(stats .. ' in Model Name', nil, unitFlagToggler('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false))
         end
         table.insert(rendering, action('Full Config', 'cog', toggleActionPanel))
         table.insert(rendering, action('Switch to Flat Menu', 'format-list-bulleted', toggleArmyMenuStyle))
@@ -802,7 +782,7 @@ local perModelCode = [[
 
     -- One list with section headers. With useTableForm it uses the same icons and ticks as the
     -- submenu tree; without (older clients) the icon becomes an emoji and the tick a ☐/☑ in the label.
-    function addPrototypeMenuFlat(decodedMemo, useTableForm)
+    function addFlatContextMenu(decodedMemo, useTableForm)
         local gameSystem = decodedMemo['gameSystem']
         local hasTough = decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo)
         local hasCaster = decodedMemo['originalCasterValue'] ~= 0
@@ -854,15 +834,15 @@ local perModelCode = [[
         -- Unit-wide, same as the full panel's Floating UI Visibility row. A missing flag means shown.
         header('Rendering')
         if hasTough then
-            item('Floating HP Bar', nil, nil, prototypeToggleUnitFlag('showHpBar'), false, decodedMemo['showHpBar'] ~= false)
+            item('Floating HP Bar', nil, nil, unitFlagToggler('showHpBar'), false, decodedMemo['showHpBar'] ~= false)
         end
         if hasCaster then
-            item('Floating SP Bar', nil, nil, prototypeToggleUnitFlag('showSpBar'), false, decodedMemo['showSpBar'] ~= false)
+            item('Floating SP Bar', nil, nil, unitFlagToggler('showSpBar'), false, decodedMemo['showSpBar'] ~= false)
         end
-        item('Floating Measuring Bar', nil, nil, prototypeToggleUnitFlag('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false)
+        item('Floating Measuring Bar', nil, nil, unitFlagToggler('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false)
         if hasTough or hasCaster then
             local stats = (hasTough and hasCaster) and 'HP/SP' or (hasTough and 'HP' or 'SP')
-            item(stats .. ' in Model Name', nil, nil, prototypeToggleUnitFlag('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false)
+            item(stats .. ' in Model Name', nil, nil, unitFlagToggler('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false)
         end
         item('Full Config', 'cog', '⚙', toggleActionPanel)
         item('Switch to Submenus', 'file-tree', '📂', toggleArmyMenuStyle)
@@ -1185,9 +1165,9 @@ local perModelCode = [[
     end
 
     function rebuildActionPanelXml()
-        -- PROTOTYPE: every HP/SP change (menu, hotkeys, bar buttons, full panel, army
+        -- Every HP/SP change (menu, hotkeys, bar buttons, full panel, army
         -- refresh) ends here, so this keeps the stats in the name current.
-        if CONTEXT_MENU_PROTOTYPE then rebuildName() end
+        rebuildName()
         local wasOpen = isActionPanelOpen
         local xml = buildActionPanelXml()
         self.UI.setXml(xml)
@@ -1335,26 +1315,6 @@ local function trim(s)
     return s:sub(first, last)
 end
 
--- The whitespace-delimited token around the share-link marker, if that token is an http(s) URL
-local function extractShareLink(message)
-    local markerStart = message:find(SHARE_LINK_MARKER, 1, true)
-    if markerStart == nil then
-        return nil
-    end
-    local first, last = markerStart, markerStart
-    while first > 1 and not isWhitespaceChar(message:sub(first - 1, first - 1)) do
-        first = first - 1
-    end
-    while last < #message and not isWhitespaceChar(message:sub(last + 1, last + 1)) do
-        last = last + 1
-    end
-    local token = message:sub(first, last)
-    if token:sub(1, 7) == "http://" or token:sub(1, 8) == "https://" then
-        return token
-    end
-    return nil
-end
-
 -- Plain-text replace, for the same MoonSharp reason
 local function removeAll(s, needle)
     local parts = {}
@@ -1375,7 +1335,6 @@ local function stripSmallText(s)
     return removeAll(removeAll(s, "[sup]"), "[/sup]")
 end
 
--- Shared by the Submit button and chat import
 function importFromLink(link)
     if link == nil or trim(link) == "" then
         broadcastToAll("Paste your share link into the box first, then hit Submit", ERROR_RED)
@@ -1396,21 +1355,6 @@ end
 
 function onSubmit()
     importFromLink(oprAfToTtsLink)
-end
-
--- Ctrl+V into the InputField is unreliable in TTS v2, but pasting into chat works
-function onChat(message, sender)
-    if message == nil or not message:find(SHARE_LINK_MARKER, 1, true) then
-        return
-    end
-
-    local link = extractShareLink(message)
-    if link == nil then
-        broadcastToAll(NOT_A_SHARE_LINK_ERROR, ERROR_RED)
-        return
-    end
-
-    importFromLink(link)
 end
 
 function onCloseInput()
@@ -1601,13 +1545,16 @@ local function isValidJson(jsonString)
 end
 
 function handleResponse(response)
+    -- importFromLink hid the panel; bring it back so the player can retry without reloading the save.
     if response.is_error then
         broadcastToAll("Couldn't get the list from the server! Please re-load and try again", ERROR_RED)
+        UI.show("main-panel")
         return
     end
 
     if not isValidJson(response.text) then
         broadcastToAll("Data from the server is not structured data - are you sure you copied the right URL? Please double check your URL and try again", ERROR_RED)
+        UI.show("main-panel")
         return
     end
 

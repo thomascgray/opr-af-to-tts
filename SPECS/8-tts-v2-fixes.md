@@ -25,7 +25,7 @@ Paste panel (Global Lua)
 1. The paste panel's XML lives in `tts_lua_code/mod.lua` as a Global string constant `GLOBAL_UI_XML`. Global `onLoad` applies it with `UI.setXml(GLOBAL_UI_XML)`. The workshop save's own `XmlUI` field is emptied when the user republishes, so `mod.lua` is the only copy.
 2. `main-panel` keeps its id, `allowDragging="true"`, `returnToOriginalPositionWhenReleased="false"`, and dark translucent background. Its children are laid out with a `VerticalLayout` (no absolute `position` on children), so the title, InputField and Submit render inside the panel in TTS v2.
 3. The X close button is anchored with `rectAlignment="UpperRight"` and an `offsetXY` inside the panel, same pattern as the action panel's X (`mod.lua` ~839).
-4. The title text reads `Paste in your OPR AF → TTS shareable link URL and hit submit`, followed by a second, smaller line: `Ctrl+V not working? Paste the link into chat instead.`
+4. The title text reads `Paste in your OPR AF → TTS shareable link URL and hit submit`, followed by a second, smaller line: `If the game asks you to allow HTTP requests, please accept. That's how the mod fetches your army list from opr.tomg.cool.` (2026-12-15: replaced the "Ctrl+V not working?" chat hint.)
 5. The InputField keeps `id="opr-af-to-tts-share-link"`, `onValueChanged="onTextInputChange"`, `lineType="SingleLine"`. The current placeholder text shows in grey (`#7f8c8d`, italic) as a Text laid over the field (`opr-af-to-tts-share-link-hint`, `raycastTarget="false"`), hidden by `onTextInputChange` while the field has text.
 5a. The InputField sets every colour explicitly rather than relying on v2 defaults: `textColor="#FFFFFF"`, `colors="#1f2d3a|#2c3e50|#2c3e50|#1f2d3a"` (normal, highlight, pressed, disabled background), `caretColor="#FFFFFF"`, `selectionColor="rgba(52,152,219,0.6)"`, `fontSize="16"`. Typed and pasted text must be visible as white on dark slate.
 5b. Every other text element in the panel sets its colour explicitly: title and hint `Text` use `color`, the Submit and X `Button`s use `textColor="#FFFFFF"` and a `colors` attribute. Submit uses `colors="#2c3e50|#34495e|#1f2d3a|#2c3e50"`; X keeps its red (`#e74c3c`).
@@ -36,10 +36,10 @@ Paste panel (Global Lua)
 10. On valid input, `importFromLink` trims surrounding whitespace, sets `oprAfToTtsLink` to the trimmed link, hides `main-panel`, broadcasts `Fetching your army list...`, then calls `WebRequest.get(link, handleResponse)`.
 11. `ERROR_RED` is defined as a Global constant `{1, 0.3, 0.3}` near the other constants at the top of `mod.lua`. It is referenced today but never defined, so existing errors print in the default colour.
 
-Chat import (Global Lua)
-12. Global defines `onChat(message, sender)`. When `message` contains `save-list?listId=`, it takes the whitespace-delimited token around the first occurrence and, if the token starts with `http://` or `https://`, calls `importFromLink` with it. No Lua patterns with quantifiers: TTS's MoonSharp throws `pattern too complex` on them (found in hand test, 2026-12-15).
-13. Chat messages without `save-list?listId=` are ignored. `onChat` returns nothing, so the message still shows in chat.
-14. A chat message containing `save-list?listId=` but no `http(s)://` URL token broadcasts the requirement 9 error.
+Chat import (Global Lua): removed 2026-12-15. Paste into the field works in TTS v2 once the colours are explicit, so the user dropped the chat path. Requirements 12-14 are withdrawn.
+12. Withdrawn: Global defines `onChat(message, sender)`. When `message` contains `save-list?listId=`, it takes the whitespace-delimited token around the first occurrence and, if the token starts with `http://` or `https://`, calls `importFromLink` with it. No Lua patterns with quantifiers: TTS's MoonSharp throws `pattern too complex` on them (found in hand test, 2026-12-15).
+13. Withdrawn: Chat messages without `save-list?listId=` are ignored. `onChat` returns nothing, so the message still shows in chat.
+14. Withdrawn: A chat message containing `save-list?listId=` but no `http(s)://` URL token broadcasts the requirement 9 error.
 
 Unit cards (Global Lua, `BuildModelCard` / `BuildUnitLayout`)
 15. Model card buttons set `colors="#2c3e50|#34495e|#1f2d3a|#2c3e50"` (normal, highlight, pressed, disabled).
@@ -74,7 +74,7 @@ Global XML UI
 - Current shape: `main-panel` Panel 500x300, `padding="30"`, X Button at `position="380 120"`, title Text at `position="70 50"`, `InputField id="opr-af-to-tts-share-link"` at `position="-55 0"`, Submit Button at `position="-160 -100"`. Every child uses absolute `position`, which is what v2 renders differently. The InputField sets no text colour, which is the likely reason typed text is invisible in v2.
 - Moving it into Lua: Global `onLoad(save_state)` (~965) is empty today, so `UI.setXml` there is the only Global UI setup. `GLOBAL_UI_XML` is Global-scope Lua, not inside `perModelCode`, so a `[[...]]` long string is fine (the XML has no `]]`). The `→` in the title is UTF-8 and TTS reads `mod.lua` as UTF-8; keep it.
 - `UI.setXml` builds the UI on a later frame. Nothing calls `UI.hide('main-panel')` during `onLoad`, so no `Wait.frames` is needed. If one is added later, see the `Wait.frames` note in `CLAUDE/tts-lua-api-learnings.md`.
-- Risk: if v2 still draws no text in the InputField after 5a, chat import (requirements 12-14) is the working path, and the hint line tells players so. Record the result of the hand test in the task doc.
+- Risk: if v2 still draws no text in the InputField after 5a, chat import (requirements 12-14) is the working path, and the hint line tells players so. Record the result of the hand test in the task doc. Outcome: text renders and Ctrl+V works, so chat import and the hint line were removed.
 
 Global Lua in `tts_lua_code/mod.lua`
 - Constants at the top (~lines 1-30): `notecardGuid`, `GLOBAL_FONT_SCALING`. Add `ERROR_RED` here.
@@ -108,7 +108,7 @@ None.
 2. **Rewrite `GLOBAL_UI_XML`.** Keep `main-panel` attributes from requirement 2. Inside it: the X Button anchored per requirement 3, then a `VerticalLayout` (`childForceExpandHeight="false"`, `spacing="15"`, padding inside the panel) holding the title Text (16, bold, `#FFFFFF`), the hint Text (12, `#d0d7de`), the InputField (requirements 5 and 5a, `preferredHeight="40"`), and the Submit Button (requirement 5b, `preferredHeight="50"`, fixed width via a nested `HorizontalLayout` or `preferredWidth`). No `position` attributes on children.
 3. **Lua constants.** Add `ERROR_RED = {1, 0.3, 0.3}` near `GLOBAL_FONT_SCALING`. Make it a Global (non-local) so `handleResponse` sees it.
 4. **Lua paste handling.** Update `onTextInputChange` (requirement 6). Add `importFromLink(link)` above `onSubmit` with the checks in requirements 8-10 in that order. Make `onSubmit` call it.
-5. **Lua chat import.** Add `onChat(message, sender)` per requirements 12-14, calling `importFromLink`.
+5. **Lua chat import.** Add `onChat(message, sender)` per requirements 12-14, calling `importFromLink`. (Withdrawn 2026-12-15.)
 6. **Lua cards.** In `BuildModelCard` add the `colors` attribute (requirement 15) and change text colours (requirement 16). In `BuildUnitLayout` change `Ut: %s` to `Unit: %s`.
 7. **Lua tooltip.** In `assignNameAndDescriptionToObjects`, strip `[sup]`/`[/sup]` from `nameToAssign` and `descriptionToAssign` into locals (`cleanName`, `cleanDescription`) at the top of the function. Use them for `setName`, `setDescription` and the memo's `nameToAssign` field. The memo field matters because `rebuildName` in `perModelCode` (~543-550) calls `self.setName(decodedMemo['nameToAssign'])` on every rebuild.
 8. Run `npm run lua:check`.
@@ -123,7 +123,7 @@ None.
 2. Submit with an empty box shows `Paste your share link into the box first, then hit Submit` in red, sends no request, and the panel stays open.
 3. Submit with `hello` shows `That doesn't look like an OPR AF to TTS share link. It should contain save-list?listId=` in red, sends no request, and the panel stays open.
 4. Submit with a valid share link shows `Fetching your army list...`, hides the panel and builds the unit cards.
-5. Typing a valid share link into TTS chat imports the list the same way, with the panel open or closed.
+5. Withdrawn 2026-12-15 (chat import removed): Typing a valid share link into TTS chat imports the list the same way, with the panel open or closed.
 6. Unit cards show `Unit: <name>` headings, and model cards show white names and light grey loadouts on a dark slate card that lightens on hover.
 7. Assigning a model from a list saved before this change gives a tooltip with no small text.
 8. A list saved from the web app after this change has no `[sup]` in its output with default settings, and ticking off "Disable small text" brings it back.

@@ -12,11 +12,9 @@ The mod operates in two distinct phases:
 
 The paste panel's XML is `GLOBAL_UI_XML` in `mod.lua`, applied by Global `onLoad` with `UI.setXml`. The workshop save's Global UI tab is empty, so edit the panel in `mod.lua` only (2026-12, TTS v2). Every colour on it is explicit because TTS v2 changed XML UI defaults and the old input's text rendered invisible.
 
-Two entry points share `importFromLink(link)`, which validates (empty, missing `save-list?listId=`), hides the panel and fetches:
-- Submit button → `onSubmit` → `importFromLink(oprAfToTtsLink)`
-- Global `onChat` → any chat message containing `save-list?listId=` (Ctrl+V into the InputField is unreliable in TTS v2; chat paste works)
+Submit → `onSubmit` → `importFromLink(oprAfToTtsLink)`, which validates (empty, missing `save-list?listId=`), hides the panel and fetches. `handleResponse` re-shows the panel on a fetch or JSON error so the player can retry. Chat import (`onChat`) existed briefly in 2026-12 and was removed once paste into the field worked.
 
-1. User inputs URL from web tool via TTS UI or chat
+1. User inputs URL from web tool via the TTS UI
 2. Mod fetches army data using `WebRequest.get()`
 3. JSON response parsed and converted to internal format
 4. Dynamic UI cards generated for unit/model selection
@@ -422,7 +420,7 @@ Example: A Caster(3) generates 3 tokens/turn, starts at 3/6, refreshes add 3 mor
 
 ## Action Panel UI System (2025, updated 2026-04)
 
-A floating 3D action panel floats above each model with stat bars plus a toggle-opened button panel. The original `^` toggle-bar button was removed in 2026-04; the panel is now opened via a right-click → "Toggle Menu" context menu entry.
+A floating 3D action panel floats above each model with stat bars plus a toggle-opened button panel. The original `^` toggle-bar button was removed in 2026-04; since 2026-12 it opens from the right-click menu's Rendering > "Full Config".
 
 ### UI Components
 
@@ -434,7 +432,7 @@ A floating 3D action panel floats above each model with stat bars plus a toggle-
 - Uses VerticalLayout (HP on top, SP below). Panel is hidden entirely if neither bar is visible.
 
 **2. Action Panel** - 3-column button panel + bottom rows (hidden by default)
-- Opened/closed via the right-click "Toggle Menu" entry.
+- Opened via right-click Rendering > "Full Config" or hover hotkey 1.
 - **Model column**: HP +/-, SP +/-, Measuring controls, Measuring Off.
 - **Unit column**: Activated, Stunned/Shaken, Select All, Count.
 - **Army column**: Measuring Off, Deactivate, Refresh Spells.
@@ -484,11 +482,12 @@ end
 
 ### Context Menu
 
-Right-click a model to get:
-- `Toggle Menu` — opens/closes the action panel. **Closes the right-click menu after click** (2026-04).
-- `Menu Up` / `Menu Down` — adjusts `menuHeightOffset` (±20 units). Keeps the right-click menu open so you can nudge repeatedly.
+Since 2026-12 the right-click menu holds every model, unit and army action. `rebuildContext` → `addContextMenu`, which builds one of two styles from the army-wide memo field `menuStyle`:
+- `addSubmenuContextMenu` (default): HP/SP ±1 and status toggles at top level, then Measuring / Unit / Army / Rendering submenus. Uses v2's table form of `addContextMenuItem` (icons, `checked` ticks, `children`).
+- `addFlatContextMenu(decodedMemo, useTableForm)`: one list with yellow BBCode section headers, same icons and ticks.
+- Either throwing (client without the table form) falls back to `addFlatContextMenu(decodedMemo, false)`: emoji and ☐/☑ in the labels.
 
-The same Menu Up/Down actions are also available inside the action panel's Model Floating UI Position row (2026-04), along with Rotate Left/Right.
+Rules from hand testing: labels can't change while the menu is open (a rebuild greys it out), so HP/SP ±1 keep the menu open with fixed labels and the live numbers go in the model name (`rebuildName` → `statsInNameLine`), which the menu header shows live. Toggles and measuring close the menu and rebuild it. Rendering > `Full Config` opens the action panel; Rendering > Switch changes `menuStyle` for the whole army (`toggleArmyMenuStyle`).
 
 ### State Preservation
 
