@@ -12,7 +12,8 @@ export const initialTtsOutputConfig = {
   includeSpecialRulesListInName: false,
   swapCustomNameBracketingForUnitsWithMultipleModels: true,
   completelyReplaceNameWithCustomName: false,
-  disableSmallText: false,
+  // TTS v2 renders [sup] too small to read, so small text is opt-in
+  disableSmallText: true,
   includeCampaignXp: true,
   includeCampaignTraits: true,
   includeCampaignTraitsFullText: true,

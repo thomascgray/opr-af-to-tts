@@ -43,6 +43,30 @@ local xml = '<Panel position="0 0 ' .. toggleBarZ .. '" rotation="90 180 0" widt
 self.UI.setXml(xml)
 ```
 
+### Scale and origin (2026-12)
+
+Object UI is a child of the object, so TTS multiplies its positions and sizes by the object's scale and hangs it from the object's origin. `getBounds()` is world space, with scale already applied. Using `getBounds().size.y * 100` as a UI offset counted scale twice: bars landed inside scaled-down models and far above scaled-up ones. The current formula in `buildActionPanelXml`:
+
+```lua
+local s = self.getScale().y
+local topLocal = (bounds.center.y + bounds.size.y / 2 - self.getPosition().y) / s
+local z = -((topLocal * 100) + (gap / s))   -- gap in "scale 1" UI units
+-- and scale="1/s 1/s 1/s" on the outer panel so it's the same size on every model
+```
+
+### Don't measure a custom model in onLoad
+
+Right after `setLuaScript` + `reload()`, `onLoad` runs before the custom mesh has loaded, and `getBounds()` returns TTS's loading placeholder. In the 2026-12 autosave every assigned model had stored ≈0.4233 as its height, tanks and infantry alike. Wait for the mesh first:
+
+```lua
+Wait.condition(
+    function() Wait.frames(measure, 10) end,   -- bounds trail the flag by a few frames
+    function() return not self.loading_custom end,
+    20, measure)                                -- timeout: measure anyway
+```
+
+`scheduleUiMeasure` / `measureUiTop` in `perModelCode` are the working example.
+
 ### getBounds() vs getBoundsNormalized()
 
 - **`getBounds()`** = Returns actual world-space dimensions. Different model geometries return different sizes. **Use this for positioning UI based on model size.**
@@ -76,6 +100,16 @@ These combinations were tried and failed:
 | `"0 0 -Z"` | `"180 180 0"` | Correct height but flat |
 
 Only `position="0 0 -Z"` with `rotation="90 180 0"` works correctly.
+
+## Lua patterns: MoonSharp says "pattern too complex"
+
+TTS runs Lua on MoonSharp, not stock Lua. Its pattern matcher throws `pattern too complex` on patterns that stock Lua handles fine. Hit in 2026-12 with a plain trim:
+
+```lua
+link:match("^%s*(.-)%s*$")  -- Lua Error <onSubmit>: pattern too complex
+```
+
+`luaparse` (`npm run lua:check`) can't catch this; it only fails at runtime in TTS. For new string handling in Global, use `string.find(s, needle, 1, true)` (plain) and character scans. The `trim`, `extractShareLink` and `removeAll` helpers above `importFromLink` in `mod.lua` are the pattern to copy. Older single-character patterns already in the mod (`gsub("%&", ...)`, `split("-")`) work, so don't rewrite those.
 
 ## Object Script Lifecycle
 

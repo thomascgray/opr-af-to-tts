@@ -115,10 +115,10 @@ describe("state mutators", () => {
 
   it("resetState restores initial values", () => {
     state.listName = "x";
-    state.ttsOutputConfig.disableSmallText = true;
+    state.ttsOutputConfig.disableSmallText = false;
     resetState();
     expect(state.listName).toBeUndefined();
     expect(state.unitProfiles).toEqual([]);
-    expect(state.ttsOutputConfig.disableSmallText).toBe(false);
+    expect(state.ttsOutputConfig.disableSmallText).toBe(true);
   });
 });
