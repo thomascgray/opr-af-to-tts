@@ -18,6 +18,7 @@ local originalCasterValueToAssign = nil;
 local armyNameToAssign = nil;
 local unitColorToAssign = nil;
 local unitColorAssignments = {}  -- Maps unitId -> color for consistent unit coloring
+local pickedUpObjectToAssign = nil  -- Held object waiting for its drop to be assigned (onObjectPickUp/onObjectDrop)
 
 -- Global Font Scaling Constants
 local GLOBAL_FONT_SCALING = {
@@ -26,6 +27,53 @@ local GLOBAL_FONT_SCALING = {
     loadout_base = 20,
     loadout_decrease = 2
 }
+
+-- Referenced by every broadcast error; was used for years without being defined, so errors printed in the default colour
+ERROR_RED = {1, 0.3, 0.3}
+
+local NOT_A_SHARE_LINK_ERROR = "That doesn't look like an OPR AF to TTS share link. It should contain save-list?listId="
+
+-- The paste panel. Lives here rather than in the save's Global UI tab so it is versioned with the Lua.
+-- Every colour is explicit: TTS v2 changed the XML UI defaults and the old panel's input text rendered invisible.
+-- Children use layout groups, not absolute `position`, because v2 placed the old absolute offsets outside the panel.
+GLOBAL_UI_XML = [[
+<Panel id="main-panel" width="560" height="300" color="rgba(0,0,0,0.85)"
+  allowDragging="true" returnToOriginalPositionWhenReleased="false">
+  <VerticalLayout padding="30 30 45 30" spacing="12"
+    childForceExpandHeight="false" childForceExpandWidth="true" childAlignment="MiddleCenter">
+    <Text preferredHeight="44" alignment="MiddleCenter" fontSize="16" fontStyle="Bold" color="#FFFFFF">Paste in your OPR AF → TTS shareable link URL and hit submit</Text>
+    <Text preferredHeight="20" alignment="MiddleCenter" fontSize="12" fontStyle="Italic" color="#d0d7de">Ctrl+V not working? Paste the link into chat instead.</Text>
+    <!-- The placeholder is a grey Text laid over the field, not the InputField's placeholder attribute:
+         TTS draws that as a faded textColor, so it looked like pasted white text. onTextInputChange hides it. -->
+    <Panel preferredHeight="40">
+      <InputField
+        id="opr-af-to-tts-share-link"
+        width="100%"
+        height="100%"
+        lineType="SingleLine"
+        onValueChanged="onTextInputChange"
+        fontSize="16"
+        textColor="#FFFFFF"
+        colors="#1f2d3a|#2c3e50|#2c3e50|#1f2d3a"
+        caretColor="#FFFFFF"
+        selectionColor="rgba(52,152,219,0.6)"
+        placeholder=" "
+      />
+      <!-- placeholder=" " stops TTS drawing its default "Enter text...". The field draws its text near the
+           top, not centred, so the hint is anchored UpperLeft to sit where typed text appears. -->
+      <Text id="opr-af-to-tts-share-link-hint" raycastTarget="false" width="480" height="30"
+        rectAlignment="UpperLeft" offsetXY="10 -4" alignment="UpperLeft" fontSize="16" fontStyle="Italic"
+        color="#7f8c8d">https://opr-af-to-tts.netlify.app/.netlify/functions/save-list?listId=123</Text>
+    </Panel>
+    <HorizontalLayout preferredHeight="50" childForceExpandWidth="false" childAlignment="MiddleCenter">
+      <Button onClick="onSubmit" preferredWidth="160" preferredHeight="50" fontSize="18" fontStyle="Bold"
+        textColor="#FFFFFF" colors="#2c3e50|#34495e|#1f2d3a|#2c3e50">Submit</Button>
+    </HorizontalLayout>
+  </VerticalLayout>
+  <Button onClick="onCloseInput" width="30" height="30" rectAlignment="UpperRight" offsetXY="-10 -10"
+    fontSize="16" fontStyle="Bold" textColor="#FFFFFF" colors="#e74c3c|#ff6b5b|#c0392b|#e74c3c">X</Button>
+</Panel>
+]]
 
 -- Unit Color Palette for visual distinction (20 colors)
 local UNIT_COLORS = {
@@ -249,6 +297,7 @@ local perModelCode = [[
                 [flagField] = newValue
             }))
             unitMate.call('rebuildActionPanelXml')
+            unitMate.call('rebuildContext')  -- right-click ☐/☑ labels
         end
     end
 
@@ -259,6 +308,7 @@ local perModelCode = [[
         if current == nil then current = true end
         updateMemo({ [flagField] = not current })
         rebuildActionPanelXml()
+        rebuildContext()
     end
 
     function toggleHpBar(player_color)        toggleUnitUiFlag('showHpBar')        end
@@ -471,6 +521,18 @@ local perModelCode = [[
 
         rebuildStatusEffectThings();
         rebuildActionPanelXml();
+        -- The radius submenu ticks the current radius. Only safe because no open-menu item calls this.
+        if CONTEXT_MENU_PROTOTYPE then rebuildContext() end
+    end
+
+    -- PROTOTYPE: the Measuring submenu picks a radius directly.
+    function setMeasuringRadius(radius)
+        local decodedMemo = JSON.decode(self.memo)
+        measuringCircle.radius = radius
+        printToAll("'" .. decodedMemo['unitName'] .. "' model measuring aura set to " .. radius .. "''")
+        rebuildStatusEffectThings();
+        rebuildActionPanelXml();
+        rebuildContext()
     end
 
     -- Legacy function kept for backward compatibility with old models
@@ -547,6 +609,13 @@ local perModelCode = [[
             nameToAssign = nameToAssign .. "\r\nTough: " .. decodedMemo['originalToughValue']
         end
 
+        -- PROTOTYPE: the right-click menu's header shows the name, and it updates while the
+        -- menu is open, so live HP/SP go here (unit-wide opt-out: showStatsInName).
+        if CONTEXT_MENU_PROTOTYPE and decodedMemo['showStatsInName'] ~= false then
+            local stats = prototypeStatsLine(decodedMemo)
+            if stats ~= '' then nameToAssign = nameToAssign .. '\r\n' .. stats end
+        end
+
         self.setName(nameToAssign)
     end
 
@@ -556,6 +625,7 @@ local perModelCode = [[
         printToAll("'" .. decodedMemo['unitName'] .. "' Measuring Off")
         rebuildStatusEffectThings();
         rebuildActionPanelXml();
+        if CONTEXT_MENU_PROTOTYPE then rebuildContext() end
     end
 
     function measuringOffArmy()
@@ -588,6 +658,11 @@ local perModelCode = [[
         local decodedMemo = JSON.decode(self.memo)
         local gameSystem = decodedMemo['gameSystem']
 
+        if CONTEXT_MENU_PROTOTYPE then
+            addPrototypeMenu(decodedMemo)
+            return
+        end
+
         self.addContextMenuItem("Toggle Menu", toggleActionPanel, false)
         self.addContextMenuItem("Activated", toggleActivated, false)
         if isTraditionalSystem(gameSystem) or isQuestSystem(gameSystem) then
@@ -597,6 +672,202 @@ local perModelCode = [[
             self.addContextMenuItem("Stunned", toggleStunned, false)
         end
         self.addContextMenuItem("Measuring", cycleMeasuringRadius, true)
+    end
+
+    -- PROTOTYPE (2026-12, task 8): player feedback wants the floating card gone and the
+    -- CTAs back in the right-click menu. Findings so far are in TASKS/8-tts-v2-fixes.md.
+    -- A mock of the real menu, replacing the normal one. Remove the flag before shipping.
+    -- Re-adding items while the menu is open greys it out, so:
+    --   counters (HP/SP/measuring) keep the menu open, with fixed labels, and the live
+    --   numbers go in the name (rebuildName), which the menu header shows;
+    --   toggles close the menu, so their ☐/☑ label can be rebuilt straight away.
+    CONTEXT_MENU_PROTOTYPE = true
+
+    -- Runs from rebuildName in every onLoad, so a nil value must not throw: `or 0`, as the stat bars do.
+    function prototypeStatsLine(decodedMemo)
+        local parts = {}
+        if decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo) then
+            table.insert(parts, '[e74c3c]HP ' .. (decodedMemo['currentToughValue'] or 0) .. '[-]')
+        end
+        if decodedMemo['originalCasterValue'] ~= 0 then
+            table.insert(parts, '[3498db]SP ' .. (decodedMemo['currentCasterValue'] or 0) .. '/6[-]')
+        end
+        return table.concat(parts, '   ')
+    end
+
+    -- toggleUnitUiFlag rebuilds each mate's floating UI (and with it the name) and menu.
+    function prototypeToggleUnitFlag(flagField)
+        return function() toggleUnitUiFlag(flagField) end
+    end
+
+    -- Army-wide, from a menu item that closes the menu, so the rebuild doesn't grey it out.
+    function toggleArmyMenuStyle()
+        local decodedMemo = JSON.decode(self.memo)
+        local newStyle = decodedMemo['menuStyle'] == 'flat' and 'submenus' or 'flat'
+        for _, armyMate in ipairs(getAllArmyMates()) do
+            armyMate.call('setMenuStyle', newStyle)
+        end
+        printToAll("'" .. decodedMemo['armyNameToAssign'] .. "' right-click menu: " .. newStyle)
+    end
+
+    function setMenuStyle(style)
+        updateMemo({ menuStyle = style })
+        rebuildContext()
+    end
+
+    -- Round 7: TTS v2's table form of addContextMenuItem (icons, children = submenu,
+    -- checked = tick). Not on api.tabletopsimulator.com; see CLAUDE/tts-lua-api-learnings.md.
+    -- Icons are Material Design Icons names; an unknown name just shows no icon.
+    -- A client without the table form throws, so fall back to the flat menu with emoji and
+    -- ☐/☑ in the labels instead of icons and ticks.
+    function addPrototypeMenu(decodedMemo)
+        -- menuStyle is missing on models assigned before the switch existed: treat as submenus.
+        local ok, err
+        if decodedMemo['menuStyle'] == 'flat' then
+            ok, err = pcall(addPrototypeMenuFlat, decodedMemo, true)
+        else
+            ok, err = pcall(addPrototypeMenuTree, decodedMemo)
+        end
+        if not ok then
+            log('[OPR AF to TTS] context menu table form failed, using plain flat menu: ' .. tostring(err))
+            self.clearContextMenu()
+            addPrototypeMenuFlat(decodedMemo, false)
+        end
+    end
+
+    function addPrototypeMenuTree(decodedMemo)
+        local gameSystem = decodedMemo['gameSystem']
+        local hasTough = decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo)
+        local hasCaster = decodedMemo['originalCasterValue'] ~= 0
+        local add = function(entry) self.addContextMenuItem(entry) end
+        local action = function(label, icon, fn, keepOpen, checked)
+            return { label = label, icon = icon, callback = fn, keep_open = keepOpen == true, checked = checked }
+        end
+
+        -- Counters keep the menu open: labels are fixed, the live numbers are in the header (name).
+        if hasTough then
+            add(action('HP +1', 'heart-plus', hpUp, true))
+            add(action('HP -1', 'heart-minus', hpDown, true))
+        end
+        if hasCaster then
+            add(action('SP +1', 'creation', spellTokensUp, true))
+            add(action('SP -1', 'creation-outline', spellTokensDown, true))
+        end
+
+        -- Toggles close the menu, and toggleUnitStatus rebuilds every mate's menu, so the tick is right on reopen.
+        add(action('Activated', 'lightning-bolt', toggleActivated, false, decodedMemo['isActivated'] == true))
+        if isTraditionalSystem(gameSystem) or isQuestSystem(gameSystem) then
+            add(action('Shaken', 'alert', toggleShaken, false, decodedMemo['isShaken'] == true))
+        end
+        if isSkirmishSystem(gameSystem) then
+            add(action('Stunned', 'alert-circle', toggleStunned, false, decodedMemo['isStunned'] == true))
+        end
+
+        local radii = {}
+        for _, radius in ipairs(MEASURING_RADII) do
+            table.insert(radii, action(radius .. '"', nil, function() setMeasuringRadius(radius) end, false,
+                measuringCircle.radius == radius))
+        end
+        table.insert(radii, action('Off', 'close-circle-outline', measuringOff, false, measuringCircle.radius == 0))
+        add({ label = 'Measuring', icon = 'ruler', children = radii })
+
+        add({ label = 'Unit', icon = 'account-group', children = {
+            action('Select Unit', 'select-group', selectAllUnit),
+            action('Count Unit', 'counter', countUnit),
+        } })
+
+        add({ label = 'Army', icon = 'flag', children = {
+            action('Deactivate All', 'pause-circle-outline', deactivateArmy),
+            action('Refresh Spell Tokens', 'refresh', armyRefreshSpellTokens),
+            action('Measuring Off', 'ruler', measuringOffArmy),
+        } })
+
+        -- Unit-wide, same as the full panel's Floating UI Visibility row. A missing flag means shown.
+        local rendering = {}
+        if hasTough then
+            table.insert(rendering, action('Floating HP Bar', nil, prototypeToggleUnitFlag('showHpBar'), false, decodedMemo['showHpBar'] ~= false))
+        end
+        if hasCaster then
+            table.insert(rendering, action('Floating SP Bar', nil, prototypeToggleUnitFlag('showSpBar'), false, decodedMemo['showSpBar'] ~= false))
+        end
+        table.insert(rendering, action('Floating Measuring Bar', nil, prototypeToggleUnitFlag('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false))
+        if hasTough or hasCaster then
+            local stats = (hasTough and hasCaster) and 'HP/SP' or (hasTough and 'HP' or 'SP')
+            table.insert(rendering, action(stats .. ' in Model Name', nil, prototypeToggleUnitFlag('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false))
+        end
+        table.insert(rendering, action('Full Config', 'cog', toggleActionPanel))
+        table.insert(rendering, action('Switch to Flat Menu', 'format-list-bulleted', toggleArmyMenuStyle))
+        add({ label = 'Rendering', icon = 'eye', children = rendering })
+    end
+
+    -- One list with section headers. With useTableForm it uses the same icons and ticks as the
+    -- submenu tree; without (older clients) the icon becomes an emoji and the tick a ☐/☑ in the label.
+    function addPrototypeMenuFlat(decodedMemo, useTableForm)
+        local gameSystem = decodedMemo['gameSystem']
+        local hasTough = decodedMemo['originalToughValue'] ~= 0 or usesLegacySkirmishWounds(decodedMemo)
+        local hasCaster = decodedMemo['originalCasterValue'] ~= 0
+        local noop = function() end
+        local header = function(text) self.addContextMenuItem('[f1c40f]' .. text .. '[-]', noop, true) end
+        -- Plain leading spaces are trimmed and unicode spaces garble, so indent with invisible text.
+        local indent = '[00000000]___[-]'
+        -- checked: nil for plain actions, true/false for toggles.
+        local item = function(label, icon, emoji, fn, keepOpen, checked)
+            if useTableForm then
+                self.addContextMenuItem({ label = indent .. label, icon = icon, callback = fn,
+                    keep_open = keepOpen == true, checked = checked })
+            else
+                local prefix = emoji
+                if checked ~= nil then prefix = checked and '☑' or '☐' end
+                self.addContextMenuItem(indent .. prefix .. ' ' .. label, fn, keepOpen == true)
+            end
+        end
+
+        header('Model')
+        if hasTough then
+            item('HP +1', 'heart-plus', '❤️', hpUp, true)
+            item('HP -1', 'heart-minus', '❤️', hpDown, true)
+        end
+        if hasCaster then
+            item('SP +1', 'creation', '🔮', spellTokensUp, true)
+            item('SP -1', 'creation-outline', '🔮', spellTokensDown, true)
+        end
+        -- Closes the menu: cycleMeasuringRadius rebuilds it, which would grey out an open menu.
+        item('Measuring (Cycle)', 'ruler', '📏', cycleMeasuringRadius)
+        item('Measuring Off', 'close-circle-outline', '📏', measuringOff)
+
+        header('Unit')
+        item('Activated', 'lightning-bolt', nil, toggleActivated, false, decodedMemo['isActivated'] == true)
+        if isTraditionalSystem(gameSystem) or isQuestSystem(gameSystem) then
+            item('Shaken', 'alert', nil, toggleShaken, false, decodedMemo['isShaken'] == true)
+        end
+        if isSkirmishSystem(gameSystem) then
+            item('Stunned', 'alert-circle', nil, toggleStunned, false, decodedMemo['isStunned'] == true)
+        end
+        item('Select Unit', 'select-group', '🎯', selectAllUnit)
+        item('Count Unit', 'counter', '👥', countUnit)
+
+        header('Army')
+        item('Deactivate All', 'pause-circle-outline', '⏸', deactivateArmy)
+        item('Refresh Spell Tokens', 'refresh', '✨', armyRefreshSpellTokens)
+        item('Measuring Off', 'ruler', '📏', measuringOffArmy)
+
+        -- Unit-wide, same as the full panel's Floating UI Visibility row. A missing flag means shown.
+        header('Rendering')
+        if hasTough then
+            item('Floating HP Bar', nil, nil, prototypeToggleUnitFlag('showHpBar'), false, decodedMemo['showHpBar'] ~= false)
+        end
+        if hasCaster then
+            item('Floating SP Bar', nil, nil, prototypeToggleUnitFlag('showSpBar'), false, decodedMemo['showSpBar'] ~= false)
+        end
+        item('Floating Measuring Bar', nil, nil, prototypeToggleUnitFlag('showMeasuringBar'), false, decodedMemo['showMeasuringBar'] ~= false)
+        if hasTough or hasCaster then
+            local stats = (hasTough and hasCaster) and 'HP/SP' or (hasTough and 'HP' or 'SP')
+            item(stats .. ' in Model Name', nil, nil, prototypeToggleUnitFlag('showStatsInName'), false, decodedMemo['showStatsInName'] ~= false)
+        end
+        item('Full Config', 'cog', '⚙', toggleActionPanel)
+        item('Switch to Submenus', 'file-tree', '📂', toggleArmyMenuStyle)
+
+        self.addContextMenuItem('────────────', noop, true)
     end
 
     -- Action Panel UI State
@@ -626,6 +897,52 @@ local perModelCode = [[
             self.UI.show('action-panel')
             isActionPanelOpen = true
         end
+    end
+
+    -- Until a custom model's mesh has loaded, getBounds() returns TTS's loading
+    -- placeholder: about 0.42 tall for every model. Every uiBaseHeight stored
+    -- before 2026-12 was that placeholder, whatever the model. onLoad runs right
+    -- after the assignment reload, so wait for the mesh, then measure and rebuild.
+    local isUiMeasureScheduled = false
+
+    function measureUiTop()
+        local modelScale = self.getScale()['y']
+        if modelScale == nil or modelScale <= 0 then
+            modelScale = 1
+        end
+        local originY = self.getPosition()['y']
+        -- Many mini packs are a base object with the figure attached as a child.
+        -- getBounds() only covers the parent's collider (the base); visual bounds
+        -- merge every renderer, attached figure included.
+        local bounds = self.getBounds()
+        local colliderTop = bounds['center']['y'] + (bounds['size']['y'] / 2) - originY
+        local worldTop = colliderTop
+        local visualTop = nil
+        local ok, visual = pcall(function() return self.getVisualBoundsNormalized() end)
+        if ok and visual ~= nil and visual['size'] ~= nil and visual['size']['y'] > 0 then
+            visualTop = visual['center']['y'] + (visual['size']['y'] / 2) - originY
+            if visualTop > worldTop then
+                worldTop = visualTop
+            end
+        end
+        local uiTopLocal = worldTop / modelScale
+        updateMemo({ uiTopLocal = uiTopLocal, menuHeightOffset = 0 })
+        isUiMeasureScheduled = false
+        rebuildActionPanelXml()
+    end
+
+    function scheduleUiMeasure()
+        if isUiMeasureScheduled then
+            return
+        end
+        isUiMeasureScheduled = true
+        Wait.condition(
+            -- bounds can trail the loading flag by a few frames
+            function() Wait.frames(measureUiTop, 10) end,
+            function() return not self.loading_custom end,
+            20,
+            measureUiTop
+        )
     end
 
     function buildActionPanelXml()
@@ -715,27 +1032,56 @@ local perModelCode = [[
         -- Positions + rotations. See CLAUDE/tts-lua-api-learnings.md for the axis
         -- rules (negative Z = up for position; yaw is Z on the outer wrapper to
         -- compose cleanly with the X=90/Y=180 billboard).
-        -- getBounds() is a world-space box, so it changes whenever the model is
-        -- tilted or picked up. Measure once (assignment reloads the model upright)
-        -- and keep it in the memo, so HP changes and table reloads don't move the
-        -- UI. Models from before this have no uiBaseHeight and measure on next build.
-        local actualHeight   = decodedMemo['uiBaseHeight']
-        if actualHeight == nil then
-            actualHeight = self.getBounds()['size']['y']
-            updateMemo({ uiBaseHeight = actualHeight })
+        -- Object UI lives in the model's local space. TTS multiplies UI positions
+        -- and sizes by the model's scale, and hangs the UI from the model's origin,
+        -- not its base. So: measure the model's top relative to its origin in local
+        -- units, divide the fixed gaps by scale, and counter-scale the panels so
+        -- they're the same size on every model. Uses scale Y for all three axes;
+        -- non-uniformly scaled models will still look a bit off.
+        -- getBounds() changes whenever the model is tilted, so measure once
+        -- (assignment reloads the model upright) and keep it in the memo.
+        -- uiBaseHeight (before 2026-12) was the loading placeholder's height
+        -- (see scheduleUiMeasure), double-counted scale and ignored the origin.
+        -- Players nudged menuHeightOffset to make up for that, so measuring also
+        -- resets the nudge. Until the measurement lands, draw from the origin.
+        local modelScale = self.getScale()['y']
+        if modelScale == nil or modelScale <= 0 then
+            modelScale = 1
         end
+        local uiScale        = 1 / modelScale
+        local uiTopLocal     = decodedMemo['uiTopLocal']
         local heightOffset   = decodedMemo['menuHeightOffset']   or 0
-        local rotationOffset = decodedMemo['menuRotationOffset'] or 0
-        local statBarsZ      = -((actualHeight * 100) + 130 + heightOffset)
-        local actionPanelZ   = -((actualHeight * 100) + 530 + heightOffset)
-        local menuRotation   = "90 180 0"
-        local yawRotation    = "0 0 " .. rotationOffset
-
+        if uiTopLocal == nil then
+            uiTopLocal = 0
+            heightOffset = 0
+            scheduleUiMeasure()
+        end
         -- Stat bars: HP/SP gated on unit stat + user toggle; measuring only when
         -- radius > 0 AND its toggle is on.
         local showHp        = hasTough and showHpBar
         local showSp        = hasCaster and showSpBar
         local showMeasuring = (measuringCircle.radius > 0) and showMeasuringBar
+        local barCount      = (showHp and 1 or 0) + (showSp and 1 or 0) + (showMeasuring and 1 or 0)
+        local panelHeight   = 0
+        if barCount > 0 then
+            panelHeight = (barCount * 26) + ((barCount - 1) * 4) + 4  -- 26 per bar + spacing + padding
+        end
+
+        -- Panels are centred on their position, so stack them by their heights:
+        -- a small gap above the model's head, the bars, another gap, then the
+        -- menu (760 tall) above the bars. Gaps are in scale-1 UI units. The old
+        -- fixed 130 / 530 offsets were tuned while the measured height was TTS's
+        -- loading placeholder, and put everything far too high once it wasn't.
+        local HEAD_GAP       = 15
+        local MENU_GAP       = 10
+        local MENU_HEIGHT    = 760
+        local rotationOffset = decodedMemo['menuRotationOffset'] or 0
+        local statBarsZ      = -((uiTopLocal * 100) + ((HEAD_GAP + (panelHeight / 2) + heightOffset) * uiScale))
+        local actionPanelZ   = -((uiTopLocal * 100) + ((HEAD_GAP + panelHeight + MENU_GAP + (MENU_HEIGHT / 2) + heightOffset) * uiScale))
+        local uiScaleAttr    = ' scale="' .. string.format('%.4f %.4f %.4f', uiScale, uiScale, uiScale) .. '"'
+        local menuRotation   = "90 180 0"
+        local yawRotation    = "0 0 " .. rotationOffset
+
         local statBarsXml = ""
         if showHp or showSp or showMeasuring then
             local barContents = ""
@@ -755,11 +1101,8 @@ local perModelCode = [[
                 '</Panel>'
             end
 
-            local barCount = (showHp and 1 or 0) + (showSp and 1 or 0) + (showMeasuring and 1 or 0)
-            local panelHeight = (barCount * 26) + ((barCount - 1) * 4) + 4  -- 26 per bar + spacing + padding
-
             -- Same outer-yaw / inner-billboard split as the action panel.
-            statBarsXml = '<Panel id="stat-bars-panel" position="0 0 ' .. statBarsZ .. '" rotation="' .. yawRotation .. '" width="180" height="' .. panelHeight .. '">' ..
+            statBarsXml = '<Panel id="stat-bars-panel" position="0 0 ' .. statBarsZ .. '" rotation="' .. yawRotation .. '"' .. uiScaleAttr .. ' width="180" height="' .. panelHeight .. '">' ..
                 '<Panel rotation="' .. menuRotation .. '" width="180" height="' .. panelHeight .. '">' ..
                     '<VerticalLayout spacing="4" padding="2" childAlignment="MiddleCenter" childForceExpandHeight="false">' ..
                         barContents ..
@@ -824,8 +1167,8 @@ local perModelCode = [[
 
         return '<Defaults><Button fontSize="14" fontStyle="Bold" /></Defaults>' ..
             statBarsXml ..
-            '<Panel id="action-panel" position="0 0 ' .. actionPanelZ .. '" rotation="' .. yawRotation .. '" active="false" width="380" height="760">' ..
-                '<Panel rotation="' .. menuRotation .. '" width="380" height="760">' ..
+            '<Panel id="action-panel" position="0 0 ' .. actionPanelZ .. '" rotation="' .. yawRotation .. '"' .. uiScaleAttr .. ' active="false" width="380" height="' .. MENU_HEIGHT .. '">' ..
+                '<Panel rotation="' .. menuRotation .. '" width="380" height="' .. MENU_HEIGHT .. '">' ..
                     '<VerticalLayout spacing="5" padding="10" childForceExpandHeight="false" childForceExpandWidth="false">' ..
                         '<Panel color="rgba(0,0,0,0.85)" padding="10">' ..
                             '<HorizontalLayout spacing="10" childForceExpandWidth="false">' ..
@@ -842,6 +1185,9 @@ local perModelCode = [[
     end
 
     function rebuildActionPanelXml()
+        -- PROTOTYPE: every HP/SP change (menu, hotkeys, bar buttons, full panel, army
+        -- refresh) ends here, so this keeps the stats in the name current.
+        if CONTEXT_MENU_PROTOTYPE then rebuildName() end
         local wasOpen = isActionPanelOpen
         local xml = buildActionPanelXml()
         self.UI.setXml(xml)
@@ -865,10 +1211,10 @@ end
 
 local function BuildModelCard(modelDefinition, unitIndex, modelIndex, totalModelsInThisUnit)
     return string.format([[
-        <Button id="%s-%s" onClick="Global/beginAssignment">
+        <Button id="%s-%s" onClick="Global/beginAssignment" colors="#2c3e50|#34495e|#1f2d3a|#2c3e50">
             <VerticalLayout childForceExpandHeight="false" height="200" padding="20" spacing="20">
-                <Text fontSize="%s" fontStyle="bold" color="#2f3640">%s</Text>
-                <Text fontSize="%s" color="#2f3640" fontStyle="italic">Loadout: %s</Text>
+                <Text fontSize="%s" fontStyle="bold" color="#FFFFFF">%s</Text>
+                <Text fontSize="%s" color="#d0d7de" fontStyle="italic">Loadout: %s</Text>
             </VerticalLayout>
         </Button>
     ]], unitIndex, modelIndex, calculateFontSize(totalModelsInThisUnit, GLOBAL_FONT_SCALING.name_base, GLOBAL_FONT_SCALING.name_decrease), modelDefinition['name']:gsub("%&", "<![CDATA[&]]>"), calculateFontSize(totalModelsInThisUnit, GLOBAL_FONT_SCALING.loadout_base, GLOBAL_FONT_SCALING.loadout_decrease), modelDefinition['loadoutCSV']:gsub("%&", "<![CDATA[&]]>"))
@@ -890,7 +1236,7 @@ local function BuildUnitLayout(unitDefinition, unitIndex)
               fontSize="30"
               color="#FFFFFF"
               fontStyle="bold"
-          >Ut: %s</Text>
+          >Unit: %s</Text>
           
             <HorizontalLayout
               spacing="40">
@@ -925,6 +1271,7 @@ function cancelCurrentAssigning()
     originalToughValueToAssign = nil;
     originalCasterValueToAssign = nil;
     unitColorToAssign = nil;
+    pickedUpObjectToAssign = nil;
 end
 
 -- insane that this isn't in the Lua standard library???
@@ -957,17 +1304,113 @@ end
 
 function onTextInputChange(_, v)
     oprAfToTtsLink = v
+    -- Without the write-back TTS can keep the field's original text, so the value read on Submit goes stale
+    UI.setAttribute('opr-af-to-tts-share-link', 'text', v)
+    UI.setAttribute('opr-af-to-tts-share-link-hint', 'active', (v == nil or v == '') and 'true' or 'false')
 end
 
 function noop()
 end
 
 function onLoad(save_state)
+    UI.setXml(GLOBAL_UI_XML)
+end
+
+-- TTS runs Lua on MoonSharp, whose pattern matcher throws "pattern too complex" on backtracking patterns
+-- such as `^%s*(.-)%s*$`. The string helpers below scan characters and use plain finds only.
+local SHARE_LINK_MARKER = "save-list?listId="
+
+local function isWhitespaceChar(c)
+    return c == " " or c == "\t" or c == "\r" or c == "\n"
+end
+
+local function trim(s)
+    local first, last = 1, #s
+    while first <= last and isWhitespaceChar(s:sub(first, first)) do
+        first = first + 1
+    end
+    while last >= first and isWhitespaceChar(s:sub(last, last)) do
+        last = last - 1
+    end
+    return s:sub(first, last)
+end
+
+-- The whitespace-delimited token around the share-link marker, if that token is an http(s) URL
+local function extractShareLink(message)
+    local markerStart = message:find(SHARE_LINK_MARKER, 1, true)
+    if markerStart == nil then
+        return nil
+    end
+    local first, last = markerStart, markerStart
+    while first > 1 and not isWhitespaceChar(message:sub(first - 1, first - 1)) do
+        first = first - 1
+    end
+    while last < #message and not isWhitespaceChar(message:sub(last + 1, last + 1)) do
+        last = last + 1
+    end
+    local token = message:sub(first, last)
+    if token:sub(1, 7) == "http://" or token:sub(1, 8) == "https://" then
+        return token
+    end
+    return nil
+end
+
+-- Plain-text replace, for the same MoonSharp reason
+local function removeAll(s, needle)
+    local parts = {}
+    local from = 1
+    while true do
+        local i, j = s:find(needle, from, true)
+        if i == nil then
+            break
+        end
+        table.insert(parts, s:sub(from, i - 1))
+        from = j + 1
+    end
+    table.insert(parts, s:sub(from))
+    return table.concat(parts)
+end
+
+local function stripSmallText(s)
+    return removeAll(removeAll(s, "[sup]"), "[/sup]")
+end
+
+-- Shared by the Submit button and chat import
+function importFromLink(link)
+    if link == nil or trim(link) == "" then
+        broadcastToAll("Paste your share link into the box first, then hit Submit", ERROR_RED)
+        return
+    end
+
+    if not link:find(SHARE_LINK_MARKER, 1, true) then
+        broadcastToAll(NOT_A_SHARE_LINK_ERROR, ERROR_RED)
+        return
+    end
+
+    link = trim(link)
+    oprAfToTtsLink = link
+    UI.hide("main-panel")
+    broadcastToAll("Fetching your army list...")
+    WebRequest.get(link, handleResponse)
 end
 
 function onSubmit()
-    UI.hide("main-panel")
-    WebRequest.get(oprAfToTtsLink, handleResponse)
+    importFromLink(oprAfToTtsLink)
+end
+
+-- Ctrl+V into the InputField is unreliable in TTS v2, but pasting into chat works
+function onChat(message, sender)
+    if message == nil or not message:find(SHARE_LINK_MARKER, 1, true) then
+        return
+    end
+
+    local link = extractShareLink(message)
+    if link == nil then
+        broadcastToAll(NOT_A_SHARE_LINK_ERROR, ERROR_RED)
+        return
+    end
+
+    importFromLink(link)
 end
 
 function onCloseInput()
@@ -1014,9 +1457,14 @@ function assignNameAndDescriptionToObjects( object )
         selectedObjects = player.getSelectedObjects();
     end
 
+    -- TTS v2 draws [sup] tiny with big line gaps. Lists saved before the web app stopped emitting it still carry
+    -- the tags, so strip them here.
+    local cleanName = stripSmallText(nameToAssign)
+    local cleanDescription = stripSmallText(descriptionToAssign)
+
     for _, target in ipairs(selectedObjects) do
-        target.setName(nameToAssign)
-        target.setDescription(descriptionToAssign)
+        target.setName(cleanName)
+        target.setDescription(cleanDescription)
         target.setLuaScript(perModelCode);
         -- clear out existing tags
         target.setTags({});
@@ -1044,7 +1492,7 @@ function assignNameAndDescriptionToObjects( object )
             unitId = unitIdToAssign,
             armyId = armyId,
             unitName = nameOfModelAssigning,
-            nameToAssign = nameToAssign,
+            nameToAssign = cleanName, -- rebuildName in perModelCode sets the name from this on every rebuild
             originalToughValue = originalToughValueToAssign,
             originalCasterValue = originalCasterValueToAssign,
             currentToughValue = startingHP,
@@ -1098,6 +1546,8 @@ end
 
 
 
+-- Pickup assignment waits for the drop. Assigning calls reload(), which destroys and respawns the
+-- object; doing that while the player still held it switched their tool to the Line (measuring) tool.
 function onObjectPickUp(player_color, picked_up_object)
     if nameToAssign == nil then
         return
@@ -1105,9 +1555,22 @@ function onObjectPickUp(player_color, picked_up_object)
     if descriptionToAssign == nil then
         return
     end
+    -- Dragging a selection fires one pickup per object; only the first one is assigned, as before.
+    -- A held object deleted before its drop leaves a destroyed reference, which mustn't block the next pickup.
+    if pickedUpObjectToAssign ~= nil and not pickedUpObjectToAssign.isDestroyed() then
+        return
+    end
 
-    assignNameAndDescriptionToObjects(picked_up_object);
-    
+    pickedUpObjectToAssign = picked_up_object
+end
+
+function onObjectDrop(player_color, dropped_object)
+    if pickedUpObjectToAssign == nil or dropped_object ~= pickedUpObjectToAssign then
+        return
+    end
+
+    assignNameAndDescriptionToObjects(dropped_object);
+
     cancelCurrentAssigning();
 end
 

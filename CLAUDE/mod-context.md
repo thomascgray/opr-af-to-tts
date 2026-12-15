@@ -10,7 +10,13 @@ The mod operates in two distinct phases:
 
 ### Phase 1: Army Loading
 
-1. User inputs URL from web tool via TTS UI
+The paste panel's XML is `GLOBAL_UI_XML` in `mod.lua`, applied by Global `onLoad` with `UI.setXml`. The workshop save's Global UI tab is empty, so edit the panel in `mod.lua` only (2026-12, TTS v2). Every colour on it is explicit because TTS v2 changed XML UI defaults and the old input's text rendered invisible.
+
+Two entry points share `importFromLink(link)`, which validates (empty, missing `save-list?listId=`), hides the panel and fetches:
+- Submit button → `onSubmit` → `importFromLink(oprAfToTtsLink)`
+- Global `onChat` → any chat message containing `save-list?listId=` (Ctrl+V into the InputField is unreliable in TTS v2; chat paste works)
+
+1. User inputs URL from web tool via TTS UI or chat
 2. Mod fetches army data using `WebRequest.get()`
 3. JSON response parsed and converted to internal format
 4. Dynamic UI cards generated for unit/model selection
@@ -81,10 +87,14 @@ assignNameAndDescriptionToObjects() → Inject perModelCode → Tag & Configure
   currentCasterValue = number,   -- Starts at originalCasterValue (first round's worth)
   armyNameToAssign = "army_name",
   unitColor = {r, g, b},         -- RGB array for unit visual distinction
-  uiBaseHeight = number,         -- getBounds().size.y measured on first UI build, then reused so the floating UI
-                                 -- doesn't move when the model tilts. Nil on older models; measured lazily. (2026-11)
+  uiTopLocal = number,           -- Model top relative to its origin, in local units (world / scale.y). Measured once
+                                 -- after the custom mesh loads (scheduleUiMeasure), then reused so the floating UI doesn't
+                                 -- move when the model tilts. Measuring also resets menuHeightOffset. (2026-12, replaces
+                                 -- uiBaseHeight, which is no longer read: it held the loading placeholder's height)
   menuHeightOffset = 0,          -- Per-model UI height adjustment
   menuRotationOffset = 0,        -- Per-model UI Y-rotation adjustment (legacy; not currently user-exposed)
+  menuStyle = "flat",            -- Army-wide right-click menu style, "submenus" or "flat" (2026-12). Not written at
+                                 -- assignment; only the menu's Rendering > Switch item sets it. Missing = submenus.
   showHpBar = true,              -- Unit-wide: show the floating HP stat bar (2026-04)
   showSpBar = true,              -- Unit-wide: show the floating SP stat bar (2026-04)
   measuringRingColor = {r, g, b}, -- Unit-wide: colour for the measuring ring (defaults to white)
@@ -191,7 +201,7 @@ Model Cards (Button with VerticalLayout)
 
 **Method 2: Pickup Detection**
 
-- `onObjectPickUp()` → Auto-assign to picked up object
+- `onObjectPickUp()` remembers the first picked-up object (`pickedUpObjectToAssign`); `onObjectDrop()` assigns it when that object is dropped (2026-12). Assigning calls `reload()`, and reloading an object the player still holds switched their tool to the Line (measuring) tool.
 
 ### Hover Hotkeys (2026-04)
 
@@ -227,6 +237,7 @@ Non-OPRAFTTS objects don't define the handler, so they ignore the keys automatic
    - `originalCasterValueToAssign` - Base caster value
 
 2. **Apply to Objects:** `assignNameAndDescriptionToObjects()`:
+   - Strip `[sup]`/`[/sup]` from name and description (TTS v2 renders them unreadably small; older saved lists still carry them). The stripped name also goes into the memo's `nameToAssign`, which `rebuildName` reads.
    - Set name and description
    - Inject `perModelCode` as Lua script
    - Add tags: `OPRAFTTS_unit_id_X`, `OPRAFTTS_army_id_X`
