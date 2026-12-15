@@ -93,6 +93,8 @@ assignNameAndDescriptionToObjects() → Inject perModelCode → Tag & Configure
                                  -- uiBaseHeight, which is no longer read: it held the loading placeholder's height)
   menuHeightOffset = 0,          -- Per-model UI height adjustment
   menuRotationOffset = 0,        -- Per-model UI Y-rotation adjustment (legacy; not currently user-exposed)
+  menuStyle = "flat",            -- Army-wide right-click menu style, "submenus" or "flat" (2026-12). Not written at
+                                 -- assignment; only the menu's Rendering > Switch item sets it. Missing = submenus.
   showHpBar = true,              -- Unit-wide: show the floating HP stat bar (2026-04)
   showSpBar = true,              -- Unit-wide: show the floating SP stat bar (2026-04)
   measuringRingColor = {r, g, b}, -- Unit-wide: colour for the measuring ring (defaults to white)
@@ -199,7 +201,7 @@ Model Cards (Button with VerticalLayout)
 
 **Method 2: Pickup Detection**
 
-- `onObjectPickUp()` → Auto-assign to picked up object
+- `onObjectPickUp()` remembers the first picked-up object (`pickedUpObjectToAssign`); `onObjectDrop()` assigns it when that object is dropped (2026-12). Assigning calls `reload()`, and reloading an object the player still holds switched their tool to the Line (measuring) tool.
 
 ### Hover Hotkeys (2026-04)
 

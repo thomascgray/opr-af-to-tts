@@ -111,6 +111,19 @@ link:match("^%s*(.-)%s*$")  -- Lua Error <onSubmit>: pattern too complex
 
 `luaparse` (`npm run lua:check`) can't catch this; it only fails at runtime in TTS. For new string handling in Global, use `string.find(s, needle, 1, true)` (plain) and character scans. The `trim`, `extractShareLink` and `removeAll` helpers above `importFromLink` in `mod.lua` are the pattern to copy. Older single-character patterns already in the mod (`gsub("%&", ...)`, `split("-")`) work, so don't rewrite those.
 
+## Context menu in TTS v2: icons, submenus, checkmarks (2026-12)
+
+`api.tabletopsimulator.com` is out of date. The game's bundled docs are current. Read them from the TTS install folder while the game is running: `.\tts.exe --json docs read object.md --set api` (page through with `--offset`/`--revision`), or `docs search "<term>"`.
+
+v2's `addContextMenuItem` has:
+- Positional form `self.addContextMenuItem(label, callback, keep_open, icon)`. `icon` is a bundled Material Design Icons name (`dice-6`, `shield`). An unknown name shows no icon.
+- Table form `self.addContextMenuItem({ label=, callback= | children={...}, icon=, checked=, keep_open= })`. `children` makes a real submenu (up to 8 levels, 256 entries per call). `checked` draws a tick but doesn't toggle itself. Children inherit `keep_open`.
+- Unknown fields raise a Lua error, and `pcall` catches it. Nothing exists for separators, section headers or shortcut hints. An unknown `icon` name registers without an error.
+- To try API calls without a hand test, run Lua in the open game: `.\tts.exe --json call lua.run --args-file args.json`, where the file is `{"script": "..."}`. Spawn a temporary object, call the API in `pcall`, `destruct()` it, and `return` a string.
+- Labels are snapshots that only change when the menu is reopened (matches the prototype finding that a rebuild greys out the open menu).
+
+Found by hand test, not in the docs: BBCode colours labels, only the first empty-label row renders, leading spaces are trimmed, and the object's name and description show as the menu header, updating live.
+
 ## Object Script Lifecycle
 
 ### setLuaScript() Does NOT Trigger onLoad()
